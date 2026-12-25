@@ -42,9 +42,9 @@ class DatabaseHolder @Inject constructor(
         if (db != null) return@withLock
         # Give the factory its own copy; do NOT wipe yet — SQLCipher needs the key
         # while the database is open. SupportOpenHelperFactory will consume it.
-        db = MirrorDatabase.build(context, rawKey)
+        db = MirrorDatabase.build(context, rawKey.copyOf())
         # Store a copy we can safely zero later
-        rawKeyCopy = rawKey
+        rawKeyCopy = rawKey.copyOf()
         # --- CRITICAL: Validate passphrase with a test query ---
         # If the passphrase is wrong (or key is 32 zero bytes), SQLCipher will
         # throw an exception here rather than letting the DB open with zeros.

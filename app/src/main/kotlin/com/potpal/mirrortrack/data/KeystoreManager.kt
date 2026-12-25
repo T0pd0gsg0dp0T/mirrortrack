@@ -17,7 +17,6 @@ import javax.inject.Singleton
  * The Keystore key requires biometric authentication, so an attacker
  * with the encrypted DB cannot brute-force without the device biometric.
  *
- * Feature gated behind Settings toggle 'Enable biometric unlock'. Off by default.
  */
 @Singleton
 class KeystoreManager @Inject constructor() {
