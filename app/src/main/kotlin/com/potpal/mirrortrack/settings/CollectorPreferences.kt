@@ -30,11 +30,27 @@ class CollectorPreferences @Inject constructor(
         context.collectorDataStore.data.first()[booleanPreferencesKey("collector.$collectorId.enabled")] ?: false
 
     suspend fun setEnabled(collectorId: String, enabled: Boolean) {
-        context.collectorDataStore.data.first()
         context.collectorDataStore.edit { prefs ->
             prefs[booleanPreferencesKey("collector.$collectorId.enabled")] = enabled
         }
     }
+
+    # --- First-run seeding ---
+    # Seed the preference from defaultEnabled on first run if the preference
+    # does not yet exist. After the first run, the preference is authoritative
+    # and defaultEnabled no longer overrides it.
+    suspend fun seedFirstRunIfNeeded(collectorId: String, defaultEnabled: Boolean) {
+        val alreadyExists = context.collectorDataStore.data.exists { prefs ->
+            prefs.containsKey(booleanPreferencesKey("collector.$collectorId.enabled"))
+        }
+        if (!alreadyExists) {
+            context.collectorDataStore.edit { prefs ->
+                prefs[booleanPreferencesKey("collector.$collectorId.enabled")] = defaultEnabled
+            }
+        }
+    }
+
+    # --- Existing methods (unchanged) ---
 
     fun getPollIntervalMinutes(collectorId: String): Flow<Int?> =
         context.collectorDataStore.data.map { prefs ->
@@ -54,6 +70,9 @@ class CollectorPreferences @Inject constructor(
         context.collectorDataStore.data.map { prefs ->
             prefs[longPreferencesKey("collector.$collectorId.retentionDays")]
         }
+
+    suspend fun getRetentionDaysSync(collectorId: String, default: Long = 90): Long =
+        context.collectorDataStore.data.first()[longPreferencesKey("collector.$collectorId.retentionDays")] ?: default
 
     suspend fun setRetentionDays(collectorId: String, days: Long) {
         context.collectorDataStore.edit { prefs ->
@@ -167,7 +186,7 @@ class CollectorPreferences @Inject constructor(
         }
     }
 
-    // --- Insights: location cluster names ---
+    # --- Insights: location cluster names ---
 
     suspend fun getClusterNames(): Map<String, String> {
         val prefs = context.collectorDataStore.data.first()
@@ -187,7 +206,7 @@ class CollectorPreferences @Inject constructor(
         }
     }
 
-    // --- Insights: dismissed anomalies ---
+    # --- Insights: dismissed anomalies ---
 
     suspend fun getDismissedAnomalyIds(): Set<String> {
         val prefs = context.collectorDataStore.data.first()
@@ -205,7 +224,7 @@ class CollectorPreferences @Inject constructor(
         context.collectorDataStore.data.map { prefs ->
             prefs[stringPreferencesKey("insights.card_order")]
                 ?.split("|")
-                ?.map { it.trim() }
+                ?.map { it.trim }
                 ?.filter { it.isNotEmpty() }
                 ?: emptyList()
         }
@@ -213,7 +232,7 @@ class CollectorPreferences @Inject constructor(
     suspend fun setInsightCardOrder(order: List<String>) {
         context.collectorDataStore.edit { prefs ->
             prefs[stringPreferencesKey("insights.card_order")] = order
-                .map { it.trim() }
+                .map { it.trim }
                 .filter { it.isNotEmpty() }
                 .distinct()
                 .joinToString("|")
@@ -221,12 +240,10 @@ class CollectorPreferences @Inject constructor(
     }
 
     suspend fun clearInsightCardOrder() {
-        context.collectorDataStore.edit { prefs ->
-            prefs.remove(stringPreferencesKey("insights.card_order"))
-        }
+        context.collectorDataStore.edit { it.remove(stringPreferencesKey("insights.card_order")) }
     }
 
-    // --- Insights: anomaly thresholds ---
+    # --- Insights: anomaly thresholds ---
 
     fun getAnomalyThreshold(key: String, default: Float): Flow<Float> =
         context.collectorDataStore.data.map { prefs ->
@@ -242,7 +259,7 @@ class CollectorPreferences @Inject constructor(
         }
     }
 
-    // --- Onboarding ---
+    # --- Onboarding ---
 
     /** True once the user has finished or explicitly dismissed onboarding. */
     fun isOnboardingEntrySeen(): Flow<Boolean> =

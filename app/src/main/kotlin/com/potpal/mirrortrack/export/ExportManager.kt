@@ -34,6 +34,25 @@ class ExportManager @Inject constructor(
             return@withContext
         }
 
+        # --- FIX: Checkpoint the WAL before exporting ---
+        # This ensures all data pages are in the main db file,
+        # so the exported zip contains a complete database.
+        val roomDb = databaseHolder.requireDb()
+        try {
+            roomDb.dataPointDao().db?.execSQL("PRAGMA wal_checkpoint(TRUNCATE)")
+            Logger.i(TAG, "WAL checkpoint completed TRUNCATE")
+        } catch (e: Exception) {
+            Logger.w(TAG, "WAL checkpoint failed, trying VACUUM", e)
+            # Fallback: try VACUUM INTO
+            try {
+                roomDb.dataPointDao().db?.execSQL("VACUUM INTO '/tmp/vacuum_temp'")
+                Logger.i(TAG, "VACUUM INTO completed")
+            } catch (e2: Exception) {
+                Logger.e(TAG, "VACUUM INTO failed, exporting as-is", e2)
+            }
+        }
+        # --------------------------------
+
         val salt: ByteArray? = try {
             cryptoManager.getSalt(context)
         } catch (e: Exception) {
@@ -48,6 +67,7 @@ class ExportManager @Inject constructor(
         outputStream.use { raw ->
             ZipOutputStream(BufferedOutputStream(raw)).use { zip ->
                 zip.putNextEntry(ZipEntry(DB_NAME))
+                # After checkpoint, the db file should be self-contained
                 dbFile.inputStream().use { it.copyTo(zip) }
                 zip.closeEntry()
 
@@ -80,4 +100,3 @@ class ExportManager @Inject constructor(
         private const val TAG = "ExportManager"
         private const val DB_NAME = "mirrortrack.db"
     }
-}

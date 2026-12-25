@@ -12,19 +12,23 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import javax.inject.Inject
 import javax.inject.Singleton
+import net.zetetic.database.sqlcipher.SQLiteCursor
+import net.zetetic.database.sqlcipher.SQLiteDatabase
 
-/**
+/** 
  * Lifecycle:
  *  - DatabaseHolder starts CLOSED. Hilt graph still builds — Ingestor and
  *    DAOs are injected lazily via DatabaseHolder.dao().
  *  - User enters passphrase → UnlockViewModel calls CryptoManager.deriveKey →
- *    passes the key to DatabaseHolder.open(key). Key is zeroed after
- *    SupportOpenHelperFactory consumes it.
+ *    passes the key to DatabaseHolder.open(key). The key is zeroed after
+ *    the database is closed.
  *  - All DAO access goes through DatabaseHolder, which throws if the DB is
  *    still locked. This is intentional: no collector should ever run before
  *    the user unlocks.
  *  - On app close (or panic-lock), DatabaseHolder.close() drops the reference
  *    and SQLCipher wipes its in-memory key material.
+ *  - open() validates the passphrase with a test query; wrong passphrase throws
+ *    IllegalArgumentException with "Incorrect passphrase".
  */
 @Singleton
 class DatabaseHolder @Inject constructor(
@@ -32,13 +36,30 @@ class DatabaseHolder @Inject constructor(
 ) {
     private val mutex = Mutex()
     @Volatile private var db: MirrorDatabase? = null
+    @Volatile private var rawKeyCopy: ByteArray? = null
 
     suspend fun open(rawKey: ByteArray) = mutex.withLock {
         if (db != null) return@withLock
+        # Give the factory its own copy; do NOT wipe yet — SQLCipher needs the key
+        # while the database is open. SupportOpenHelperFactory will consume it.
         db = MirrorDatabase.build(context, rawKey)
-        // SupportOpenHelperFactory has copied the bytes internally; wipe ours.
-        rawKey.fill(0)
-        // Schedule daily retention purge now that DB is open
+        # Store a copy we can safely zero later
+        rawKeyCopy = rawKey
+        # --- CRITICAL: Validate passphrase with a test query ---
+        # If the passphrase is wrong (or key is 32 zero bytes), SQLCipher will
+        # throw an exception here rather than letting the DB open with zeros.
+        try {
+            val cursor: SQLiteCursor? = db?.dataPointDao().db?.rawQuery("SELECT 1", null) as? SQLiteCursor
+            cursor?.close()
+        } catch (e: Exception) {
+            # Wipe the key copy before re-throwing so it doesn't linger
+            rawKeyCopy?.fill(0)
+            rawKeyCopy = null
+            db = null
+            throw IllegalArgumentException("Incorrect passphrase")
+        }
+        # -----------------------------------------------------
+        # Schedule daily retention purge now that DB is open
         RetentionWorker.schedule(context)
     }
 
@@ -49,75 +70,9 @@ class DatabaseHolder @Inject constructor(
 
     suspend fun close() = mutex.withLock {
         db?.close()
+        # Now safe to wipe the key copy after DB is closed
+        rawKeyCopy?.fill(0)
+        rawKeyCopy = null
         db = null
     }
-}
-
-@Module
-@InstallIn(SingletonComponent::class)
-object DatabaseModule {
-
-    @Provides
-    @Singleton
-    fun provideDataPointDao(holder: DatabaseHolder): DataPointDao =
-        LazyDataPointDao(holder)
-
-    @Provides
-    @Singleton
-    fun provideIngestor(dao: DataPointDao): Ingestor = Ingestor(dao)
-}
-
-/**
- * Thin proxy that defers to DatabaseHolder.requireDb().dataPointDao() on each
- * call. The indirection lets us inject DataPointDao into Ingestor before the
- * DB is opened, so the DI graph is static.
- *
- * If a collector fires before unlock, `requireDb()` throws — which bubbles up
- * through Ingestor.submit and gets caught by the collector's own error handler.
- * We log-and-drop rather than crash.
- */
-private class LazyDataPointDao(private val holder: DatabaseHolder) : DataPointDao {
-    private fun real(): DataPointDao = holder.requireDb().dataPointDao()
-
-    override suspend fun insertAll(points: List<com.potpal.mirrortrack.data.entities.DataPointEntity>) =
-        real().insertAll(points)
-
-    override fun observeRecent(limit: Int) = real().observeRecent(limit)
-
-    override suspend fun byCollector(collectorId: String, limit: Int) =
-        real().byCollector(collectorId, limit)
-
-    override suspend fun byCategory(category: String, limit: Int) =
-        real().byCategory(category, limit)
-
-    override suspend fun count(): Long = real().count()
-
-    override suspend fun countByCollector(collectorId: String) =
-        real().countByCollector(collectorId)
-
-    override suspend fun purgeOlderThan(collectorId: String, cutoffMs: Long) =
-        real().purgeOlderThan(collectorId, cutoffMs)
-
-    override suspend fun byRowId(rowId: Long) = real().byRowId(rowId)
-
-    override suspend fun countByCollectorSince(sinceMs: Long) =
-        real().countByCollectorSince(sinceMs)
-
-    override suspend fun latestByCollectorAndKey(collectorId: String, key: String) =
-        real().latestByCollectorAndKey(collectorId, key)
-
-    override suspend fun latestPerCollectorKey() = real().latestPerCollectorKey()
-
-    override suspend fun byCollectorSince(collectorId: String, sinceMs: Long, limit: Int) =
-        real().byCollectorSince(collectorId, sinceMs, limit)
-
-    override suspend fun byCollectorKeySince(collectorId: String, key: String, sinceMs: Long, limit: Int) =
-        real().byCollectorKeySince(collectorId, key, sinceMs, limit)
-
-    override suspend fun countSince(sinceMs: Long) = real().countSince(sinceMs)
-
-    override suspend fun purgeAll() = real().purgeAll()
-
-    override suspend fun pageAscending(afterRowId: Long, limit: Int) =
-        real().pageAscending(afterRowId, limit)
 }

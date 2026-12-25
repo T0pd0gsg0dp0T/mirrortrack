@@ -24,8 +24,8 @@ android {
         applicationId = "com.potpal.mirrortrack"
         minSdk = 26
         targetSdk = 34
-        versionCode = 5
-        versionName = "0.1.4"
+        versionCode = 6
+        versionName = "0.1.5"
 
         // F-Droid: keep native libs consistent across ABIs — package only real
         // architectures, dropping dead armeabi/mips/mips64 dirs from dep AARs.

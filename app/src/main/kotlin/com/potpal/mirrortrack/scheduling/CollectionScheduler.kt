@@ -6,14 +6,13 @@ import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.workDataOf
-import com.potpal.mirrortrack.collectors.CollectorRegistry
+import com.potpal.mirrortrack.collector.Ingestor
+import com.potpal.mirrortrack.collector.CollectorRegistry
 import com.potpal.mirrortrack.settings.CollectorPreferences
-import com.potpal.mirrortrack.util.Logger
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
-import kotlin.time.Duration.Companion.minutes
 
 @Singleton
 class CollectionScheduler @Inject constructor(
@@ -22,12 +21,22 @@ class CollectionScheduler @Inject constructor(
     private val prefs: CollectorPreferences
 ) {
     suspend fun refreshAll() {
+        # First-run seeding: if a collector's preference doesn't exist yet,
+        # seed it from defaultEnabled so upgrades preserve the previous "on"
+        # state for Battery/ScreenState (defaultEnabled=true). For new installs,
+        # the preference defaults to false (opt-in and disabled by default).
+        for (collector in registry.all()) {
+            prefs.seedFirstRunIfNeeded(collector.id, collector.defaultEnabled)
+        }
+
         val wm = WorkManager.getInstance(context)
 
         for (collector in registry.all()) {
-            val pollInterval = collector.defaultPollInterval ?: continue // streamed, skip
+            # FIX: Only the stored preference is authoritative.
+            # defaultEnabled no longer overrides it — the preference was seeded
+            # on first run and is now the sole determinant.
+            val enabled = prefs.isEnabledSync(collector.id)
 
-            val enabled = prefs.isEnabledSync(collector.id) || collector.defaultEnabled
             if (!enabled || !collector.isAvailable(context)) {
                 wm.cancelUniqueWork("poll_${collector.id}")
                 continue
@@ -35,7 +44,7 @@ class CollectionScheduler @Inject constructor(
 
             val overrideMinutes = prefs.getPollIntervalMinutesSync(collector.id)
             val intervalMinutes = overrideMinutes?.toLong()
-                ?: pollInterval.inWholeMinutes.coerceAtLeast(15)
+                ?: collector.defaultPollInterval?.inWholeMinutes.coerceAtLeast(15)
 
             val request = PeriodicWorkRequestBuilder<PolledCollectionWorker>(
                 intervalMinutes, TimeUnit.MINUTES
@@ -52,7 +61,7 @@ class CollectionScheduler @Inject constructor(
             Logger.d(TAG, "Scheduled ${collector.id} every ${intervalMinutes}m")
         }
 
-        // Refresh streamed collectors in FGS
+        # Refresh streamed collectors in FGS
         CollectionForegroundService.refreshStreams(context)
     }
 
