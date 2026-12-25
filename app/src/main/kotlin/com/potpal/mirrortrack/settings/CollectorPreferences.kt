@@ -129,12 +129,6 @@ class CollectorPreferences @Inject constructor(
         }
     }
 
-    fun isBiometricEnabled(): Flow<Boolean> =
-        context.collectorDataStore.data.map { prefs ->
-            prefs[booleanPreferencesKey("biometric.enabled")] ?: false
-        }
-
-    suspend fun setBiometricEnabled(enabled: Boolean) {
         context.collectorDataStore.edit { prefs ->
             prefs[booleanPreferencesKey("biometric.enabled")] = enabled
         }
