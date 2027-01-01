@@ -6,9 +6,10 @@ import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.workDataOf
-import com.potpal.mirrortrack.collector.Ingestor
-import com.potpal.mirrortrack.collector.CollectorRegistry
+import com.potpal.mirrortrack.collectors.CollectorRegistry
+import com.potpal.mirrortrack.collectors.Ingestor
 import com.potpal.mirrortrack.settings.CollectorPreferences
+import com.potpal.mirrortrack.util.Logger
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
@@ -21,10 +22,10 @@ class CollectionScheduler @Inject constructor(
     private val prefs: CollectorPreferences
 ) {
     suspend fun refreshAll() {
-        # First-run seeding: if a collector's preference doesn't exist yet,
-        # seed it from defaultEnabled so upgrades preserve the previous "on"
-        # state for Battery/ScreenState (defaultEnabled=true). For new installs,
-        # the preference defaults to false (opt-in and disabled by default).
+        // First-run seeding: if a collector's preference doesn't exist yet,
+        // seed it from defaultEnabled so upgrades preserve the previous "on"
+        // state for Battery/ScreenState (defaultEnabled=true). For new installs,
+        // the preference defaults to false (opt-in and disabled by default).
         for (collector in registry.all()) {
             prefs.seedFirstRunIfNeeded(collector.id, collector.defaultEnabled)
         }
@@ -32,9 +33,9 @@ class CollectionScheduler @Inject constructor(
         val wm = WorkManager.getInstance(context)
 
         for (collector in registry.all()) {
-            # FIX: Only the stored preference is authoritative.
-            # defaultEnabled no longer overrides it — the preference was seeded
-            # on first run and is now the sole determinant.
+            // FIX: Only the stored preference is authoritative.
+            // defaultEnabled no longer overrides it — the preference was seeded
+            // on first run and is now the sole determinant.
             val enabled = prefs.isEnabledSync(collector.id)
 
             if (!enabled || !collector.isAvailable(context)) {
@@ -43,8 +44,9 @@ class CollectionScheduler @Inject constructor(
             }
 
             val overrideMinutes = prefs.getPollIntervalMinutesSync(collector.id)
-            val intervalMinutes = overrideMinutes?.toLong()
-                ?: collector.defaultPollInterval?.inWholeMinutes.coerceAtLeast(15)
+            val intervalMinutes: Long = overrideMinutes?.toLong()
+                ?: collector.defaultPollInterval?.inWholeMinutes?.coerceAtLeast(15)
+                ?: 15L
 
             val request = PeriodicWorkRequestBuilder<PolledCollectionWorker>(
                 intervalMinutes, TimeUnit.MINUTES
@@ -61,7 +63,7 @@ class CollectionScheduler @Inject constructor(
             Logger.d(TAG, "Scheduled ${collector.id} every ${intervalMinutes}m")
         }
 
-        # Refresh streamed collectors in FGS
+        // Refresh streamed collectors in FGS
         CollectionForegroundService.refreshStreams(context)
     }
 

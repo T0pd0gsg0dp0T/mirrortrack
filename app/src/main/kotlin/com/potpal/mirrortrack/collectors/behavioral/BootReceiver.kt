@@ -14,8 +14,7 @@ class BootReceiver : BroadcastReceiver() {
         } catch (e: Exception) {
             // Foreground service start failed (e.g., not allowed, not installed);
             // log and continue silently so the app doesn't crash on boot
-            val logger = android.util.Log.getLogger("BootReceiver")
-            logger.e("Foreground service start failed", e)
+            android.util.Log.e("BootReceiver", "Foreground service start failed", e)
         }
     }
 }

@@ -47,7 +47,7 @@ class ImportManager @Inject constructor(
         staging.mkdirs()
 
         try {
-            # Extract zip
+            // Extract zip
             val inputStream = context.contentResolver.openInputStream(uri)
                 ?: return@withContext ImportResult.Error("Cannot open file")
 
@@ -69,7 +69,7 @@ class ImportManager @Inject constructor(
                 }
             }
 
-            # Validate: archive must contain the database file
+            // Validate: archive must contain the database file
             if (DB_NAME !in extractedFiles) {
                 return@withContext ImportResult.Error("Archive missing database file")
             }
@@ -79,13 +79,13 @@ class ImportManager @Inject constructor(
                 return@withContext ImportResult.Error("Database file too small — corrupt?")
             }
 
-            # Structural validation: check the DB file header format.
-            # SQLCipher databases start with "SQLite format 3\000".
-            # If the file doesn't match, it's corrupt or the empty-export case.
+            // Structural validation: check the DB file header format.
+            // SQLCipher databases start with "SQLite format 3\u0000".
+            // If the file doesn't match, it's corrupt or the empty-export case.
             val headerValid = try {
                 val fis = importedDb.inputStream()
-                val header = fis.readBytes(16)
-                val expected = "SQLite format 3\000".toByteArray()
+                val header = fis.readBytes()
+                val expected = "SQLite format 3\u0000".toByteArray()
                 header.contentEquals(expected)
             } catch (e: Exception) {
                 Logger.w(TAG, "Could not read DB header for validation", e)
@@ -95,7 +95,7 @@ class ImportManager @Inject constructor(
                 return@withContext ImportResult.Error("Invalid database format — corrupt archive?")
             }
 
-            # Close current DB and backup current file
+            // Close current DB and backup current file
             databaseHolder.close()
 
             val targetDb = context.getDatabasePath(DB_NAME)
@@ -105,15 +105,15 @@ class ImportManager @Inject constructor(
             }
 
             try {
-                # Replace DB file with imported version
+                // Replace DB file with imported version
                 importedDb.copyTo(targetDb, overwrite = true)
 
-                # Delete WAL/SHM from the OLD slot only after new DB is in place.
-                # The new DB file should be self-contained after the export checkpoint.
+                // Delete WAL/SHM from the OLD slot only after new DB is in place.
+                // The new DB file should be self-contained after the export checkpoint.
                 File(targetDb.path + "-shm").delete()
                 File(targetDb.path + "-wal").delete()
 
-                # Replace salt if present in archive
+                // Replace salt if present in archive
                 val saltFile = File(staging, "salt.bin")
                 if (saltFile.exists()) {
                     val saltBytes = saltFile.readBytes()
@@ -128,7 +128,7 @@ class ImportManager @Inject constructor(
                 ImportResult.Success
 
             } catch (e: Exception) {
-                # Restore backup on failure — keep current data untouched
+                // Restore backup on failure — keep current data untouched
                 if (backup.exists()) {
                     backup.copyTo(targetDb, overwrite = true)
                 }
@@ -136,7 +136,7 @@ class ImportManager @Inject constructor(
                 Logger.e(TAG, "Import failed, restored backup", e)
                 ImportResult.Error("Import failed: ${e.message}")
 
-            # Clean up backup even on success
+            // Clean up backup even on success
             } finally {
                 if (backup.exists()) backup.delete()
             }
@@ -150,3 +150,4 @@ class ImportManager @Inject constructor(
         private const val TAG = "ImportManager"
         private const val DB_NAME = "mirrortrack.db"
     }
+}

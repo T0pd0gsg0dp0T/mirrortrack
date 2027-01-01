@@ -3,6 +3,7 @@ package com.potpal.mirrortrack.data
 import android.content.Context
 import com.potpal.mirrortrack.collectors.Ingestor
 import com.potpal.mirrortrack.scheduling.RetentionWorker
+import com.potpal.mirrortrack.data.DataPointDao
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -12,7 +13,6 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import javax.inject.Inject
 import javax.inject.Singleton
-import net.zetetic.database.sqlcipher.SQLiteCursor
 import net.zetetic.database.sqlcipher.SQLiteDatabase
 
 /** 
@@ -30,6 +30,17 @@ import net.zetetic.database.sqlcipher.SQLiteDatabase
  *  - open() validates the passphrase with a test query; wrong passphrase throws
  *    IllegalArgumentException with "Incorrect passphrase".
  */
+@Module
+@InstallIn(SingletonComponent::class)
+object DatabaseModule {
+
+    @Provides
+    @Singleton
+    fun provideDataPointDao(holder: DatabaseHolder): DataPointDao {
+        return holder.requireDb().dataPointDao()
+    }
+}
+
 @Singleton
 class DatabaseHolder @Inject constructor(
     @ApplicationContext private val context: Context
@@ -40,26 +51,26 @@ class DatabaseHolder @Inject constructor(
 
     suspend fun open(rawKey: ByteArray) = mutex.withLock {
         if (db != null) return@withLock
-        # Give the factory its own copy; do NOT wipe yet — SQLCipher needs the key
-        # while the database is open. SupportOpenHelperFactory will consume it.
+        // Give the factory its own copy; do NOT wipe yet — SQLCipher needs the key
+        // while the database is open. SupportOpenHelperFactory will consume it.
         db = MirrorDatabase.build(context, rawKey.copyOf())
-        # Store a copy we can safely zero later
+        // Store a copy we can safely zero later
         rawKeyCopy = rawKey.copyOf()
-        # --- CRITICAL: Validate passphrase with a test query ---
-        # If the passphrase is wrong (or key is 32 zero bytes), SQLCipher will
-        # throw an exception here rather than letting the DB open with zeros.
+        // --- CRITICAL: Validate passphrase with a test query ---
+        // If the passphrase is wrong (or key is 32 zero bytes), SQLCipher will
+        // throw an exception here rather than letting the DB open with zeros.
         try {
-            val cursor: SQLiteCursor? = db?.dataPointDao().db?.rawQuery("SELECT 1", null) as? SQLiteCursor
-            cursor?.close()
+            val database = db?.openHelper?.writableDatabase
+            database?.execSQL("SELECT 1")
         } catch (e: Exception) {
-            # Wipe the key copy before re-throwing so it doesn't linger
+            // Wipe the key copy before re-throwing so it doesn't linger
             rawKeyCopy?.fill(0)
             rawKeyCopy = null
             db = null
             throw IllegalArgumentException("Incorrect passphrase")
         }
-        # -----------------------------------------------------
-        # Schedule daily retention purge now that DB is open
+        // -----------------------------------------------------
+        // Schedule daily retention purge now that DB is open
         RetentionWorker.schedule(context)
     }
 
@@ -70,7 +81,7 @@ class DatabaseHolder @Inject constructor(
 
     suspend fun close() = mutex.withLock {
         db?.close()
-        # Now safe to wipe the key copy after DB is closed
+        // Now safe to wipe the key copy after DB is closed
         rawKeyCopy?.fill(0)
         rawKeyCopy = null
         db = null

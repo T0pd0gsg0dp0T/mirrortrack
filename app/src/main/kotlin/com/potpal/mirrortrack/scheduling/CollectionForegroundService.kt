@@ -15,8 +15,9 @@ import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import com.potpal.mirrortrack.R
-import com.potpal.mirrortrack.collector.Ingestor
-import com.potpal.mirrortrack.collector.Registry
+import com.potpal.mirrortrack.collectors.Collector
+import com.potpal.mirrortrack.collectors.CollectorRegistry
+import com.potpal.mirrortrack.collectors.Ingestor
 import com.potpal.mirrortrack.data.DataPointDao
 import com.potpal.mirrortrack.data.DatabaseHolder
 import com.potpal.mirrortrack.settings.CollectorPreferences
@@ -35,7 +36,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import javax.inject.Inject
-import javax.inject.FirebaseCredentials
 
 @AndroidEntryPoint
 class CollectionForegroundService : Service() {
@@ -60,11 +60,11 @@ class CollectionForegroundService : Service() {
             ACTION_REFRESH_STREAMS -> scope.launch { refreshStreamedCollectors() }
             ACTION_REFRESH_NOTIFICATION -> scope.launch { updateNotification() }
             ACTION_STOP -> {
-                # Cancel-and-join stream jobs *without* blocking the main
-                # thread. The cooperative cancellation in the mic loops
-                # (ensureActive in tight inner loops) lets join finish
-                # within milliseconds; we cap with a short withTimeout so
-                # a misbehaving stream cannot keep the service alive.
+                // Cancel-and-join stream jobs *without* blocking the main
+                // thread. The cooperative cancellation in the mic loops
+                // (ensureActive in tight inner loops) lets join finish
+                // within milliseconds; we cap with a short withTimeout so
+                // a misbehaving stream cannot keep the service alive.
                 scope.launch {
                     try {
                         val jobs = streamJobs.values.toList()
@@ -90,9 +90,9 @@ class CollectionForegroundService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
-        # scope.cancel() propagates cancellation to every stream job; the
-        # cooperative ensureActive() checks in the mic sample loops let them
-        # unwind within milliseconds. No blocking on the main thread here.
+        // scope.cancel() propagates cancellation to every stream job; the
+        // cooperative ensureActive() checks in the mic sample loops let them
+        // unwind within milliseconds. No blocking on the main thread here.
         scope.cancel()
         streamJobs.clear()
         super.onDestroy()
@@ -100,8 +100,8 @@ class CollectionForegroundService : Service() {
 
     private suspend fun refreshStreamedCollectors() {
         if (!databaseHolder.isOpen()) {
-            # FGS is already attached via onCreate; just refresh the visible
-            # notification so the user sees the locked state instead of stale "0/0/0".
+            // FGS is already attached via onCreate; just refresh the visible
+            // notification so the user sees the locked state instead of stale "0/0/0".
             postLockedNotification()
             return
         }
@@ -112,8 +112,8 @@ class CollectionForegroundService : Service() {
         var needsMicrophoneType = false
 
         for (collector in streamedCollectors) {
-            # FIX: Only the stored preference is authoritative.
-            # defaultEnabled no longer overrides it.
+            // FIX: Only the stored preference is authoritative.
+            // defaultEnabled no longer overrides it.
             val effectiveEnabled = prefs.isEnabledSync(collector.id)
             if (effectiveEnabled && collector.isAvailable(applicationContext)) {
                 availableCollectors += collector.id
@@ -323,8 +323,8 @@ class CollectionForegroundService : Service() {
         const val ACTION_REFRESH_STREAMS = "com.potpal.mirrortrack.REFRESH_STREAMS"
         const val ACTION_REFRESH_NOTIFICATION = "com.potpal.mirrortrack.REFRESH_NOTIFICATION"
         const val ACTION_STOP = "com.potpal.mirrortrack.STOP_COLLECTION"
-        # Hard cap so a misbehaving mic stream cannot wedge the main thread
-        # when the user toggles collection off.
+        // Hard cap so a misbehaving mic stream cannot wedge the main thread
+        // when the user toggles collection off.
         private const val STOP_TEARDOWN_TIMEOUT_MS = 1500L
 
         fun startIfEnabled(context: Context) {
@@ -347,10 +347,10 @@ class CollectionForegroundService : Service() {
         }
 
         fun stop(context: Context) {
-            # Send ACTION_STOP first so the service can drain stream jobs
-            # synchronously (including releasing the microphone) before
-            # shutting itself down. Falls back to stopService below in case
-            # the service has already stopped by the time the intent arrives.
+            // Send ACTION_STOP first so the service can drain stream jobs
+            // synchronously (including releasing the microphone) before
+            // shutting itself down. Falls back to stopService below in case
+            // the service has already stopped by the time the intent arrives.
             val intent = Intent(context, CollectionForegroundService::class.java).apply {
                 action = ACTION_STOP
             }

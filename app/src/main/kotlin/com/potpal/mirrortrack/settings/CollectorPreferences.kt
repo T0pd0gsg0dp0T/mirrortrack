@@ -35,14 +35,13 @@ class CollectorPreferences @Inject constructor(
         }
     }
 
-    # --- First-run seeding ---
-    # Seed the preference from defaultEnabled on first run if the preference
-    # does not yet exist. After the first run, the preference is authoritative
-    # and defaultEnabled no longer overrides it.
+    // --- First-run seeding ---
+    // Seed the preference from defaultEnabled on first run if the preference
+    // does not yet exist. After the first run, the preference is authoritative
+    // and defaultEnabled no longer overrides it.
     suspend fun seedFirstRunIfNeeded(collectorId: String, defaultEnabled: Boolean) {
-        val alreadyExists = context.collectorDataStore.data.exists { prefs ->
-            prefs.containsKey(booleanPreferencesKey("collector.$collectorId.enabled"))
-        }
+        val alreadyExists = context.collectorDataStore.data.first()
+            .contains(booleanPreferencesKey("collector.$collectorId.enabled"))
         if (!alreadyExists) {
             context.collectorDataStore.edit { prefs ->
                 prefs[booleanPreferencesKey("collector.$collectorId.enabled")] = defaultEnabled
@@ -50,7 +49,7 @@ class CollectorPreferences @Inject constructor(
         }
     }
 
-    # --- Existing methods (unchanged) ---
+    // --- Existing methods (unchanged) ---
 
     fun getPollIntervalMinutes(collectorId: String): Flow<Int?> =
         context.collectorDataStore.data.map { prefs ->
@@ -129,6 +128,12 @@ class CollectorPreferences @Inject constructor(
         }
     }
 
+    fun isBiometricEnabled(): Flow<Boolean> =
+        context.collectorDataStore.data.map { prefs ->
+            prefs[booleanPreferencesKey("biometric.enabled")] ?: false
+        }
+
+    suspend fun setBiometricEnabled(enabled: Boolean) {
         context.collectorDataStore.edit { prefs ->
             prefs[booleanPreferencesKey("biometric.enabled")] = enabled
         }
@@ -180,7 +185,7 @@ class CollectorPreferences @Inject constructor(
         }
     }
 
-    # --- Insights: location cluster names ---
+    // --- Insights: location cluster names ---
 
     suspend fun getClusterNames(): Map<String, String> {
         val prefs = context.collectorDataStore.data.first()
@@ -200,7 +205,7 @@ class CollectorPreferences @Inject constructor(
         }
     }
 
-    # --- Insights: dismissed anomalies ---
+    // --- Insights: dismissed anomalies ---
 
     suspend fun getDismissedAnomalyIds(): Set<String> {
         val prefs = context.collectorDataStore.data.first()
@@ -218,7 +223,7 @@ class CollectorPreferences @Inject constructor(
         context.collectorDataStore.data.map { prefs ->
             prefs[stringPreferencesKey("insights.card_order")]
                 ?.split("|")
-                ?.map { it.trim }
+                ?.map { it.trim() }
                 ?.filter { it.isNotEmpty() }
                 ?: emptyList()
         }
@@ -226,7 +231,7 @@ class CollectorPreferences @Inject constructor(
     suspend fun setInsightCardOrder(order: List<String>) {
         context.collectorDataStore.edit { prefs ->
             prefs[stringPreferencesKey("insights.card_order")] = order
-                .map { it.trim }
+                .map { it.trim() }
                 .filter { it.isNotEmpty() }
                 .distinct()
                 .joinToString("|")
@@ -237,7 +242,7 @@ class CollectorPreferences @Inject constructor(
         context.collectorDataStore.edit { it.remove(stringPreferencesKey("insights.card_order")) }
     }
 
-    # --- Insights: anomaly thresholds ---
+    // --- Insights: anomaly thresholds ---
 
     fun getAnomalyThreshold(key: String, default: Float): Flow<Float> =
         context.collectorDataStore.data.map { prefs ->
@@ -253,7 +258,7 @@ class CollectorPreferences @Inject constructor(
         }
     }
 
-    # --- Onboarding ---
+    // --- Onboarding ---
 
     /** True once the user has finished or explicitly dismissed onboarding. */
     fun isOnboardingEntrySeen(): Flow<Boolean> =

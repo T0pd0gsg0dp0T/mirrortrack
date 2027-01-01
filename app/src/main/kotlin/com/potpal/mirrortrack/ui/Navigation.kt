@@ -134,12 +134,6 @@ fun MirrorTrackNavHost(isDbOpen: Boolean) {
 
             composable(Routes.SETTINGS) {
                 SettingsScreen(
-                    onNavigateToPermissions = {
-                        navController.navigate(Routes.PERMISSIONS)
-                    },
-                    onResumeOnboarding = { startGroupId ->
-                        navController.navigate(Routes.onboarding(startGroupId))
-                    },
                     onBack = { navController.popBackStack() }
                 )
             }

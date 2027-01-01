@@ -4,11 +4,14 @@ import android.content.Context
 import androidx.hilt.work.HiltWorker
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
-import com.potpal.mirrortrack.collector.Ingestor
+import com.potpal.mirrortrack.collectors.CollectorRegistry
+import com.potpal.mirrortrack.collectors.Ingestor
 import com.potpal.mirrortrack.data.DatabaseHolder
 import com.potpal.mirrortrack.settings.CollectorPreferences
+import com.potpal.mirrortrack.util.Logger
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 
@@ -27,8 +30,8 @@ class PolledCollectionWorker @AssistedInject constructor(
             return Result.retry()
         }
 
-        # FIX: Only the stored preference is authoritative.
-        # defaultEnabled no longer overrides it.
+        // FIX: Only the stored preference is authoritative.
+        // defaultEnabled no longer overrides it.
         val collectorId = inputData.getString(KEY_COLLECTOR_ID) ?: return Result.failure()
         if (!prefs.isEnabledSync(collectorId)) {
             Logger.d(TAG, "Collector not enabled, skipping")
@@ -42,8 +45,8 @@ class PolledCollectionWorker @AssistedInject constructor(
             return Result.success()
         }
 
-        # FIX: Run collector.collect() on IO dispatcher so network calls
-        # (e.g. IpCollector) don't block the main thread.
+        // FIX: Run collector.collect() on IO dispatcher so network calls
+        // (e.g. IpCollector) don't block the main thread.
         return try {
             val points = withContext(Dispatchers.IO) {
                 collector.collect(applicationContext)
@@ -57,7 +60,7 @@ class PolledCollectionWorker @AssistedInject constructor(
         } catch (e: Exception) {
             Logger.e(TAG, "Collector $collectorId failed", e)
             CollectorHealthTracker.recordFailure(collectorId, e.message ?: "unknown")
-            Result.success() # Don't retry individual collector failures
+            Result.success() // Don't retry individual collector failures
         }
     }
 
