@@ -12,6 +12,7 @@ import java.io.File
 import java.util.zip.ZipInputStream
 import javax.inject.Inject
 import javax.inject.Singleton
+import net.zetetic.database.sqlcipher.SQLiteDatabase
 
 /**
  * Imports a previously exported MirrorTrack backup (zip with DB + salt).
@@ -167,21 +168,25 @@ class ImportManager @Inject constructor(
                 }
             }
 
-            // Try to open the imported DB with the derived key and run a test query
-            val tempDbPath = File(staging, "temp_validation.db")
-            importedDb.copyTo(tempDbPath, overwrite = true)
-
+            // Try to open the imported DB file directly with the derived key and run a test query
             val validationResult = try {
-                // Use MirrorDatabase to open with the validation key using a temporary database name
-                val tempDb = com.potpal.mirrortrack.data.MirrorDatabase.build(context, validationKey)
+                // Open the staged import file directly with SQLCipher using the derived key (raw key as hex passphrase)
+                val keyHex = "x'" + validationKey.joinToString("") { "%02x".format(it) } + "'"
+                val db = net.zetetic.database.sqlcipher.SQLiteDatabase.openDatabase(
+                    importedDb.absolutePath,
+                    keyHex,
+                    null,
+                    net.zetetic.database.sqlcipher.SQLiteDatabase.OPEN_READWRITE,
+                    null
+                )
                 try {
-                    tempDb.openHelper.writableDatabase.execSQL("SELECT 1")
+                    db.execSQL("SELECT 1")
                     true
                 } catch (e: Exception) {
                     Logger.w(TAG, "Validation query failed on imported DB", e)
                     false
                 } finally {
-                    tempDb.close()
+                    db.close()
                 }
             } catch (e: Exception) {
                 Logger.w(TAG, "Failed to open imported DB with provided passphrase", e)
