@@ -7,6 +7,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertThrows
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.io.File
 import java.util.UUID
 
 @RunWith(AndroidJUnit4::class)
@@ -51,7 +52,6 @@ class DatabaseMigrationTest {
             null,
             SQLiteDatabase.OPEN_READWRITE
         )
-        val newKeyHex = rawKey.joinToString("") { "%02x".format(it) }
         db.execSQL("PRAGMA rekey = x'$newKeyHex'")
         db.close()
 
