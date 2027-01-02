@@ -104,7 +104,7 @@ class DatabaseHolder @Inject constructor(
         try {
             // Rekey to the new passphrase-derived key (raw key form for SQLCipher)
             val newKeyHex = newRawKey.joinToString("") { "%02x".format(it) }
-            db.openHelper.writableDatabase.execSQL("PRAGMA rekey = 'x$newKeyHex'")
+            db.openHelper.writableDatabase.execSQL("PRAGMA rekey = x'$newKeyHex'")
             
             // Verify the rekey worked by opening with new key
             db.close()
