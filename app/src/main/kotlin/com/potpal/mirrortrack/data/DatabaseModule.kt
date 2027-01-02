@@ -14,6 +14,7 @@ import kotlinx.coroutines.sync.withLock
 import javax.inject.Inject
 import javax.inject.Singleton
 import net.zetetic.database.sqlcipher.SQLiteDatabase
+import java.io.File
 
 /** 
  * Lifecycle:
@@ -51,6 +52,23 @@ class DatabaseHolder @Inject constructor(
 
     suspend fun open(rawKey: ByteArray) = mutex.withLock {
         if (db != null) return@withLock
+        
+        // Check if existing DB file can be opened with zero key (legacy zero-key vault)
+        val dbFile = context.getDatabasePath("mirrortrack.db")
+        if (dbFile.exists()) {
+            try {
+                val zeroKey = ByteArray(32)
+                val testDb = MirrorDatabase.build(context, zeroKey)
+                testDb.openHelper.writableDatabase.execSQL("SELECT 1")
+                testDb.close()
+                // Zero key worked - this is a legacy zero-key vault. Rekey it.
+                migrateZeroKeyVault(rawKey)
+                return@withLock
+            } catch (e: Exception) {
+                // Not a zero-key vault, or DB is corrupted - proceed normally
+            }
+        }
+
         // Give the factory its own copy; do NOT wipe yet — SQLCipher needs the key
         // while the database is open. SupportOpenHelperFactory will consume it.
         db = MirrorDatabase.build(context, rawKey.copyOf())
@@ -72,6 +90,37 @@ class DatabaseHolder @Inject constructor(
         // -----------------------------------------------------
         // Schedule daily retention purge now that DB is open
         RetentionWorker.schedule(context)
+    }
+
+    private suspend fun migrateZeroKeyVault(newRawKey: ByteArray) {
+        val dbFile = context.getDatabasePath("mirrortrack.db")
+        val walFile = File(dbFile.path + "-wal")
+        val shmFile = File(dbFile.path + "-shm")
+        
+        // Open with zero key
+        val zeroKey = ByteArray(32)
+        val db = MirrorDatabase.build(context, zeroKey)
+        
+        try {
+            // Rekey to the new passphrase-derived key
+            val newKeyHex = newRawKey.joinToString("") { "%02x".format(it) }
+            db.openHelper.writableDatabase.execSQL("PRAGMA rekey = \"$newKeyHex\"")
+            
+            // Verify the rekey worked by opening with new key
+            db.close()
+            val verifiedDb = MirrorDatabase.build(context, newRawKey.copyOf())
+            verifiedDb.openHelper.writableDatabase.execSQL("SELECT 1")
+            verifiedDb.close()
+            
+            // Success - now open normally with the new key
+            this.db = MirrorDatabase.build(context, newRawKey.copyOf())
+            rawKeyCopy = newRawKey.copyOf()
+            RetentionWorker.schedule(context)
+            
+        } catch (e: Exception) {
+            db.close()
+            throw IllegalStateException("Failed to migrate zero-key vault", e)
+        }
     }
 
     fun isOpen(): Boolean = db != null

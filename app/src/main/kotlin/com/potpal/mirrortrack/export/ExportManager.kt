@@ -11,6 +11,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.BufferedOutputStream
+import java.io.File
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import javax.inject.Inject
@@ -44,10 +45,12 @@ class ExportManager @Inject constructor(
             Logger.i(TAG, "WAL checkpoint completed TRUNCATE")
         } catch (e: Exception) {
             Logger.w(TAG, "WAL checkpoint failed, trying VACUUM", e)
-            // Fallback: try VACUUM INTO
+            // Fallback: try VACUUM INTO a file in cache directory
             try {
-                database.execSQL("VACUUM INTO '/tmp/vacuum_temp'")
+                val vacuumFile = File(context.cacheDir, "vacuum_temp")
+                database.execSQL("VACUUM INTO '${vacuumFile.absolutePath}'")
                 Logger.i(TAG, "VACUUM INTO completed")
+                vacuumFile.delete()
             } catch (e2: Exception) {
                 Logger.e(TAG, "VACUUM INTO failed, exporting as-is", e2)
             }

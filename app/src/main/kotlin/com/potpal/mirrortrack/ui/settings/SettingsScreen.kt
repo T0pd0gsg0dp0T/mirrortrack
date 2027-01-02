@@ -56,9 +56,12 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlin.Result
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -183,10 +186,70 @@ class SettingsViewModel @Inject constructor(
     }
 
     fun importData(uri: Uri) {
+        _pendingImportUri.value = uri
         viewModelScope.launch {
-            importManager.import(uri)
-            scheduler.refreshAll()
+            val result = importManager.validateArchive(uri)
+            if (result.isSuccess) {
+                val salt = result.getOrNull() as ByteArray?
+                _importSalt.value = salt
+                _showImportPassphraseDialog.value = true
+            } else {
+                _importError.value = result.exceptionOrNull()?.message ?: "Validation failed"
+                _showImportErrorDialog.value = true
+            }
         }
+    }
+
+    // Called from UI after user enters passphrase
+    fun importWithPassphrase(passphrase: String) {
+        val uri = _pendingImportUri.value
+            ?: return
+        viewModelScope.launch {
+            val result = importManager.importValidated(uri, passphrase.toCharArray())
+            if (result is ImportManager.ImportResult.Success) {
+                _showImportPassphraseDialog.value = false
+                _importSalt.value = null
+                scheduler.refreshAll()
+                _importSuccess.value = true
+            } else if (result is ImportManager.ImportResult.Error) {
+                _showImportPassphraseDialog.value = false
+                _importError.value = result.message
+                _showImportErrorDialog.value = true
+            }
+        }
+    }
+
+    // State for import flow
+    private val _importSalt = MutableStateFlow<ByteArray?>(null)
+    val importSalt: Flow<ByteArray?> = _importSalt
+
+    private val _pendingImportUri = MutableStateFlow<Uri?>(null)
+    val pendingImportUri: Flow<Uri?> = _pendingImportUri
+
+    private val _showImportPassphraseDialog = MutableStateFlow(false)
+    val showImportPassphraseDialog: Flow<Boolean> = _showImportPassphraseDialog
+
+    private val _importError = MutableStateFlow<String?>(null)
+    val importError: Flow<String?> = _importError
+
+    private val _showImportErrorDialog = MutableStateFlow(false)
+    val showImportErrorDialog: Flow<Boolean> = _showImportErrorDialog
+
+    private val _importSuccess = MutableStateFlow(false)
+    val importSuccess: Flow<Boolean> = _importSuccess
+
+    fun dismissImportPassphraseDialog() {
+        _showImportPassphraseDialog.value = false
+        _importSalt.value = null
+    }
+
+    fun dismissImportErrorDialog() {
+        _showImportErrorDialog.value = false
+        _importError.value = null
+    }
+
+    fun dismissImportSuccessDialog() {
+        _importSuccess.value = false
     }
 
     fun generateTrackerPayload(): Flow<Result<String>> = callbackFlow {
@@ -241,11 +304,30 @@ fun SettingsScreen(
     var panicPin by remember { mutableStateOf("") }
     var panicPinError by remember { mutableStateOf(false) }
 
+    // Import flow state
+    var showImportPassphraseDialog by remember { mutableStateOf(false) }
+    var importPassphrase by remember { mutableStateOf("") }
+    var importError by remember { mutableStateOf<String?>(null) }
+    var showImportErrorDialog by remember { mutableStateOf(false) }
+    var showImportSuccessDialog by remember { mutableStateOf(false) }
+
     val importLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
         uri?.let { viewModel.importData(it) }
     }
+
+    // Collect import flow state from ViewModel
+    val showImportPassphraseDialogVm by viewModel.showImportPassphraseDialog.collectAsStateWithLifecycle(false)
+    val importErrorVm by viewModel.importError.collectAsStateWithLifecycle<String?>(null)
+    val showImportErrorDialogVm by viewModel.showImportErrorDialog.collectAsStateWithLifecycle(false)
+    val showImportSuccessDialogVm by viewModel.importSuccess.collectAsStateWithLifecycle(false)
+
+    // Sync ViewModel state to local state for dialog display
+    LaunchedEffect(showImportPassphraseDialogVm) { showImportPassphraseDialog = showImportPassphraseDialogVm }
+    LaunchedEffect(importErrorVm) { importError = importErrorVm }
+    LaunchedEffect(showImportErrorDialogVm) { showImportErrorDialog = showImportErrorDialogVm }
+    LaunchedEffect(showImportSuccessDialogVm) { showImportSuccessDialog = showImportSuccessDialogVm }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -494,6 +576,80 @@ fun SettingsScreen(
             dismissButton = {
                 TextButton(onClick = { showPanicDialog = false; panicPin = "" }) {
                     Text("Cancel")
+                }
+            }
+        )
+    }
+
+    // Import passphrase dialog
+    if (showImportPassphraseDialog) {
+        AlertDialog(
+            onDismissRequest = { viewModel.dismissImportPassphraseDialog() },
+            title = { Text("Enter Passphrase to Import") },
+            text = {
+                Column(modifier = Modifier.widthIn(min = 280.dp)) {
+                    Text("Enter your current passphrase to decrypt the backup. The backup is encrypted with the same passphrase you use to unlock MirrorTrack.")
+                    OutlinedTextField(
+                        value = importPassphrase,
+                        onValueChange = { importPassphrase = it },
+                        label = { Text("Passphrase") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text)
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (importPassphrase.isNotEmpty()) {
+                        scope.launch {
+                            viewModel.importWithPassphrase(importPassphrase)
+                        }
+                        importPassphrase = ""
+                    }
+                }) {
+                    Text("Import")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    viewModel.dismissImportPassphraseDialog()
+                    importPassphrase = ""
+                }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    // Import error dialog
+    if (showImportErrorDialog) {
+        AlertDialog(
+            onDismissRequest = { viewModel.dismissImportErrorDialog() },
+            title = { Text("Import Failed", color = MaterialTheme.colorScheme.error) },
+            text = {
+                Text(importError ?: "Unknown error occurred during import")
+            },
+            confirmButton = {
+                TextButton(onClick = { viewModel.dismissImportErrorDialog() }) {
+                    Text("OK")
+                }
+            }
+        )
+    }
+
+    // Import success dialog
+    if (showImportSuccessDialog) {
+        AlertDialog(
+            onDismissRequest = { viewModel.dismissImportSuccessDialog() },
+            title = { Text("Import Successful") },
+            text = {
+                Text("Backup imported successfully. Please re-enter your passphrase to unlock the database.")
+            },
+            confirmButton = {
+                TextButton(onClick = { viewModel.dismissImportSuccessDialog() }) {
+                    Text("OK")
                 }
             }
         )

@@ -98,6 +98,27 @@ class CryptoManager @Inject constructor() {
     }
 
     /**
+     * Derive key using a specific salt (e.g., from an imported backup).
+     * Does not modify the stored salt.
+     */
+    suspend fun deriveKeyWithSalt(context: Context, passphrase: CharArray, salt: ByteArray): ByteArray {
+        try {
+            val result = argon2.hash(
+                mode = Argon2Mode.ARGON2_ID,
+                password = passphrase.toByteArrayUtf8(),
+                salt = salt,
+                tCostInIterations = ARGON2_T_COST,
+                mCostInKibibyte = ARGON2_M_COST_KIB,
+                parallelism = ARGON2_PARALLELISM,
+                hashLengthInBytes = KEY_LENGTH_BYTES
+            )
+            return result.rawHashAsByteArray()
+        } finally {
+            passphrase.fill('\u0000')
+        }
+    }
+
+    /**
      * Replaces the stored salt. Used by ImportManager to restore
      * the salt from a backup archive.
      */

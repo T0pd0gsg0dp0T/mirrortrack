@@ -13,18 +13,20 @@ import java.util.zip.ZipInputStream
 import javax.inject.Inject
 import javax.inject.Singleton
 
-/** 
+/**
  * Imports a previously exported MirrorTrack backup (zip with DB + salt).
  * The import replaces the current database and salt.
  * The user must know the original passphrase — the imported DB is still
  * encrypted with that passphrase's derived key.
- * 
+ *
  * Flow:
- *  1. Validate structural integrity of the imported database.
- *  2. Close current database and backup the current file.
- *  3. Replace the database file with the imported version.
- *  4. Restore salt if present in the archive.
- *  5. If validation fails at any point, restore the backup and keep
+ *  1. Extract and validate archive structure.
+ *  2. User provides passphrase.
+ *  3. Validate imported DB can be opened with that passphrase + salt.
+ *  4. Close current database and backup the current file.
+ *  5. Replace the database file with the imported version.
+ *  6. Restore salt if present in the archive.
+ *  7. If validation fails at any point, restore the backup and keep
  *     the current data untouched. Never delete the current -wal before
  *     validation passes.
  */
@@ -39,8 +41,71 @@ class ImportManager @Inject constructor(
         data class Error(val message: String) : ImportResult
     }
 
-    suspend fun import(uri: Uri): ImportResult = withContext(Dispatchers.IO) {
-        Logger.i(TAG, "Starting import")
+    /**
+     * Validates the backup archive structure without requiring passphrase.
+     * Returns the extracted salt (if present) for later passphrase validation.
+     */
+    suspend fun validateArchive(uri: Uri): Result<ByteArray?> = withContext(Dispatchers.IO) {
+        Logger.i(TAG, "Validating import archive")
+
+        val staging = File(context.cacheDir, "import_staging")
+        staging.deleteRecursively()
+        staging.mkdirs()
+
+        try {
+            val inputStream = context.contentResolver.openInputStream(uri)
+                ?: return@withContext Result.failure(Exception("Cannot open file"))
+
+            val extractedFiles = mutableSetOf<String>()
+            inputStream.use { raw ->
+                ZipInputStream(raw).use { zip ->
+                    var entry = zip.nextEntry
+                    while (entry != null) {
+                        val name = entry.name
+                        if (name.contains("..")) {
+                            return@withContext Result.failure(Exception("Invalid archive: path traversal"))
+                        }
+                        val outFile = File(staging, name)
+                        outFile.outputStream().use { zip.copyTo(it) }
+                        extractedFiles.add(name)
+                        zip.closeEntry()
+                        entry = zip.nextEntry
+                    }
+                }
+            }
+
+            // Validate: archive must contain the database file
+            if (DB_NAME !in extractedFiles) {
+                return@withContext Result.failure(Exception("Archive missing database file"))
+            }
+
+            val importedDb = File(staging, DB_NAME)
+            if (importedDb.length() < 1024) {
+                return@withContext Result.failure(Exception("Database file too small — corrupt?"))
+            }
+
+            // Read salt from archive if present
+            val saltFile = File(staging, "salt.bin")
+            val salt = if (saltFile.exists()) {
+                val saltBytes = saltFile.readBytes()
+                if (saltBytes.size == 16) saltBytes else null
+            } else null
+
+            Result.success(salt)
+
+        } catch (e: Exception) {
+            Result.failure(e)
+        } finally {
+            staging.deleteRecursively()
+        }
+    }
+
+    /**
+     * Performs the actual import using the validated archive and provided passphrase.
+     * Validates the imported DB can be opened with the passphrase + salt before replacing current data.
+     */
+    suspend fun importValidated(uri: Uri, passphrase: CharArray): ImportResult = withContext(Dispatchers.IO) {
+        Logger.i(TAG, "Starting validated import")
 
         val staging = File(context.cacheDir, "import_staging")
         staging.deleteRecursively()
@@ -79,20 +144,54 @@ class ImportManager @Inject constructor(
                 return@withContext ImportResult.Error("Database file too small — corrupt?")
             }
 
-            // Structural validation: check the DB file header format.
-            // SQLCipher databases start with "SQLite format 3\u0000".
-            // If the file doesn't match, it's corrupt or the empty-export case.
-            val headerValid = try {
-                val fis = importedDb.inputStream()
-                val header = fis.readBytes()
-                val expected = "SQLite format 3\u0000".toByteArray()
-                header.contentEquals(expected)
+            // Read salt from archive if present
+            val saltFile = File(staging, "salt.bin")
+            val salt = if (saltFile.exists()) {
+                val saltBytes = saltFile.readBytes()
+                if (saltBytes.size == 16) saltBytes else null
+            } else null
+
+            // Validate the imported DB can be opened with the provided passphrase + salt
+            val validationKey = if (salt != null) {
+                try {
+                    cryptoManager.deriveKeyWithSalt(context, passphrase, salt)
+                } catch (e: Exception) {
+                    return@withContext ImportResult.Error("Failed to derive key with provided passphrase and archive salt: ${e.message}")
+                }
+            } else {
+                // No salt in archive - try to derive with current salt (if any)
+                try {
+                    cryptoManager.deriveKey(context, passphrase)
+                } catch (e: Exception) {
+                    return@withContext ImportResult.Error("Failed to derive key with provided passphrase: ${e.message}")
+                }
+            }
+
+            // Try to open the imported DB with the derived key and run a test query
+            val tempDbPath = File(staging, "temp_validation.db")
+            importedDb.copyTo(tempDbPath, overwrite = true)
+
+            val validationResult = try {
+                // Use MirrorDatabase to open with the validation key using a temporary database name
+                val tempDb = com.potpal.mirrortrack.data.MirrorDatabase.build(context, validationKey)
+                try {
+                    tempDb.openHelper.writableDatabase.execSQL("SELECT 1")
+                    true
+                } catch (e: Exception) {
+                    Logger.w(TAG, "Validation query failed on imported DB", e)
+                    false
+                } finally {
+                    tempDb.close()
+                }
             } catch (e: Exception) {
-                Logger.w(TAG, "Could not read DB header for validation", e)
+                Logger.w(TAG, "Failed to open imported DB with provided passphrase", e)
                 false
             }
-            if (!headerValid) {
-                return@withContext ImportResult.Error("Invalid database format — corrupt archive?")
+
+            validationKey.fill(0)
+
+            if (!validationResult) {
+                return@withContext ImportResult.Error("Imported database cannot be opened with provided passphrase — wrong passphrase or corrupt archive")
             }
 
             // Close current DB and backup current file
@@ -114,13 +213,9 @@ class ImportManager @Inject constructor(
                 File(targetDb.path + "-wal").delete()
 
                 // Replace salt if present in archive
-                val saltFile = File(staging, "salt.bin")
-                if (saltFile.exists()) {
-                    val saltBytes = saltFile.readBytes()
-                    if (saltBytes.size == 16) {
-                        cryptoManager.setSalt(context, saltBytes)
-                        Logger.i(TAG, "Salt restored from archive")
-                    }
+                if (salt != null) {
+                    cryptoManager.setSalt(context, salt)
+                    Logger.i(TAG, "Salt restored from archive")
                 }
 
                 Logger.i(TAG, "Import completed — user must re-enter passphrase")

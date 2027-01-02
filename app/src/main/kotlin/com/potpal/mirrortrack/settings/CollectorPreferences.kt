@@ -128,30 +128,6 @@ class CollectorPreferences @Inject constructor(
         }
     }
 
-    fun isBiometricEnabled(): Flow<Boolean> =
-        context.collectorDataStore.data.map { prefs ->
-            prefs[booleanPreferencesKey("biometric.enabled")] ?: false
-        }
-
-    suspend fun setBiometricEnabled(enabled: Boolean) {
-        context.collectorDataStore.edit { prefs ->
-            prefs[booleanPreferencesKey("biometric.enabled")] = enabled
-        }
-    }
-
-    fun getWrappedKey(): Flow<ByteArray?> =
-        context.collectorDataStore.data.map { prefs ->
-            prefs[stringPreferencesKey("biometric.wrapped_key")]?.let { hex ->
-                hex.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
-            }
-        }
-
-    suspend fun setWrappedKey(wrapped: ByteArray) {
-        context.collectorDataStore.edit { prefs ->
-            prefs[stringPreferencesKey("biometric.wrapped_key")] = wrapped.joinToString("") { "%02x".format(it) }
-        }
-    }
-
     fun getContactsMode(): Flow<String> =
         context.collectorDataStore.data.map { prefs ->
             prefs[stringPreferencesKey("collector.contacts.mode")] ?: "hashed"

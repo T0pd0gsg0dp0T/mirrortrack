@@ -14,6 +14,8 @@ import javax.inject.Singleton
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.hours
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @Singleton
 class IpCollector @Inject constructor(
@@ -40,7 +42,7 @@ class IpCollector @Inject constructor(
 
     override suspend fun isAvailable(context: Context): Boolean = true
 
-    override suspend fun collect(context: Context): List<DataPoint> {
+    override suspend fun collect(context: Context): List<DataPoint> = withContext(Dispatchers.IO) {
         val points = mutableListOf<DataPoint>()
         var statusCode = -1
 
@@ -58,19 +60,19 @@ class IpCollector @Inject constructor(
                     points.add(DataPoint.string(id, category, "public_ip", ip))
                 } else {
                     Logger.w("IpCollector", "IP lookup returned status $statusCode")
-                    points.add(DataPoint.string(id, category, "public_ip", "unavailable"))
+                    // Do not record "unavailable" as an IP — only record the status code
                 }
             } finally {
                 connection.disconnect()
             }
         } catch (e: Exception) {
             Logger.e("IpCollector", "IP lookup failed", e)
-            points.add(DataPoint.string(id, category, "public_ip", "unavailable"))
+            // Do not record "unavailable" as an IP on failure
         }
 
         points.add(DataPoint.string(id, category, "lookup_endpoint", LOOKUP_ENDPOINT))
         points.add(DataPoint.long(id, category, "lookup_status_code", statusCode.toLong()))
 
-        return points
+        points
     }
 }
